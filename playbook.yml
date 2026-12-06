@@ -112,6 +112,23 @@
         changed_when: not tailscale_state.stat.exists
         when: not tailscale_state.stat.exists
 
+      - name: Disable Tailscale key expiry for the homelab device
+        ansible.builtin.uri:
+            url: "https://api.tailscale.com/api/v2/device/{{ tailscale_device_id }}/key"
+            method: POST
+            headers:
+                Authorization: "Bearer {{ lookup('ansible.builtin.env', 'TAILSCALE_API_TOKEN', default=undef()) }}"
+            body_format: json
+            body:
+                keyExpiryDisabled: true
+            status_code: [200, 204]
+        delegate_to: localhost
+        become: false
+        no_log: true
+        when:
+            - not ansible_check_mode
+            - tailscale_device_id | default('') | trim | length > 0
+
       - name: Resolve Tailscale IPv4 address
         command: tailscale ip -4
         register: tailscale_ipv4
