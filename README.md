@@ -120,7 +120,7 @@ Examples:
 
 | Incident | Root Cause | Doc |
 |---|---|---|
-| Host unreachable, Docker/SSH/Tailscale unavailable, metrics curl failures | NVMe USB power/bridge instability causing unclean shutdown and service loss | [nvme-usb-power-instability.md](docs/troubleshooting/nvme-usb-power-instability.md) |
+| Host unreachable, Docker/SSH/Tailscale unavailable, metrics curl failures | USB resets and NVMe I/O errors that can leave ext4 read-only | [nvme-usb-power-instability.md](docs/troubleshooting/nvme-usb-power-instability.md) |
 | System instability, DNS failures, container hangs | Swap thrashing on SD card under memory pressure | [swap-migration.md](docs/troubleshooting/swap-migration.md) |
 | Docker containers unresponsive despite showing as Up | Memory pressure causing inconsistent Docker state | [docker-unresponsive-incident.md](docs/troubleshooting/docker-unresponsive-incident.md) |
 
@@ -161,9 +161,10 @@ are still being set up, set `install_homelab_healthcheck: false` until they are 
 You can generate a Tailscale auth key at [login.tailscale.com/admin/settings/keys](https://login.tailscale.com/admin/settings/keys).
 The auth key can also be supplied with the `TAILSCALE_AUTHKEY` environment variable for the first provisioning run.
 
-By default, the playbook binds Docker-published backend ports to `127.0.0.1` and
-binds Caddy's HTTPS listener to the node's Tailscale IPv4 address. This prevents
-clients from bypassing Caddy while keeping service access inside the tailnet.
+By default, the playbook binds the HTTP backends that Caddy proxies to
+`127.0.0.1` and Caddy's HTTPS listener to the node's Tailscale IPv4 address.
+The phone photo intake listens separately on port `2222` for SFTP and uses
+`photo_backup_bind_address` to control its bind address.
 
 log2ram is disabled by default because it is not supplied by every Raspberry Pi
 OS package source. To enable it, first configure a trusted repository that
@@ -182,13 +183,11 @@ Container data is stored under `docker_data_root`, so Caddy, Grafana, Prometheus
 and Portainer state can live on NVMe instead of the SD card. Volume permissions
 are set automatically by the playbook. No manual `chown` is required.
 
-Memory limits are set per container in `docker-compose.yml` and tuned for the Pi 2B (1GB RAM). Adjust `mem_limit` values if running on different hardware.
-
-External images are pinned to explicit ARMv7-compatible releases to keep
-deployments reproducible. The stack currently uses Caddy `2.11.4`, Prometheus
-`3.5.5` LTS, Node Exporter `1.12.1`, Grafana `13.2.1-slim`, and Portainer
-`2.39.7-linux-arm-alpine`. Review and test version updates deliberately rather
-than tracking mutable `latest` tags.
+Image versions and memory limits are defined in [docker-compose.yml](docker-compose.yml)
+and the [Caddy Dockerfile](caddy/Dockerfile). The limits are tuned for the Pi 2B
+with 1 GB of RAM. Grafana uses the standard image with the bundled Prometheus
+data source plugin. Automatic plugin preinstallation is disabled so startup can
+proceed without a download from the plugin catalog.
 
 Healthchecks are configured for Caddy, Prometheus, Node Exporter, Grafana, and
 Portainer. Check their status after deployment with:
@@ -230,9 +229,11 @@ backup before deleting originals or cloud copies.
 
 ### Automated provisioning (Ansible)
 
-Once configured, provision and deploy everything with a single command:
+Run provisioning on the Raspberry Pi. The inventory uses a local connection.
+Install the declared Ansible collections before running the playbook.
 
 ```bash
+ansible-galaxy collection install -r collections/requirements.yml
 ansible-playbook -i inventory.ini playbook.yml
 ```
 
@@ -247,7 +248,9 @@ After the first Tailscale run, approve the advertised subnet route and exit node
 
 ### Manual deployment
 
-If Docker is already set up, bring up the stack directly:
+If Docker and persistent storage are already set up, bring up the stack directly.
+Set up the [SFTP directories and authorized keys](ops/photo-backup/README.md)
+before starting the photo intake container.
 
 ```bash
 cp .env.example .env
@@ -284,12 +287,14 @@ The Pi serves as subnet router, exit node, DNS server (Pi-hole), reverse proxy (
 ```mermaid
 flowchart LR
     Client[Remote client<br/>Laptop or phone]
+    Phone[Phone with FolderSync]
 
     subgraph Pi[Raspberry Pi 2B]
         TS[Tailscale<br/>subnet router and exit node]
         DNS[Pi-hole and Unbound<br/>via Ansible]
         Caddy[Caddy HTTPS<br/>internal CA]
         Apps[Docker services<br/>Grafana, Prometheus, Node Exporter, Portainer<br/>4get optional]
+        Photo[Photo intake<br/>SFTP on port 2222]
         Host[Host services<br/>Samba, log2ram, watchdog]
     end
     LAN[Home LAN<br/>192.168.1.0/24]
@@ -300,6 +305,7 @@ flowchart LR
     DNS -.->|Returns Pi Tailscale IP| Client
     TS -->|HTTPS| Caddy
     Caddy -->|Loopback-only backends| Apps
+    Phone -->|Key-only SFTP| Photo
     TS -->|Subnet route| LAN
     TS -->|Exit-node traffic| Internet
 ```
@@ -325,7 +331,7 @@ Metrics pipeline: `Node Exporter → Prometheus → Grafana`
 Prometheus scrapes itself at `http://localhost:9090/metrics` and Node Exporter
 at `http://node-exporter:9100/metrics` over the Compose network. The Caddy
 `home.arpa` URLs serve HTTPS clients using the Tailscale and Pi-hole DNS path.
-Grafana queries Prometheus and displays the host metrics.
+Grafana queries Prometheus at `http://prometheus:9090` over the Compose network.
 
 If the `node` target is down, run these checks on the Raspberry Pi from the
 deployment directory (the default is `/mnt/nvme/homelab-raspberry-network-stack`).
@@ -341,11 +347,17 @@ validation, run `docker compose restart prometheus`. In Prometheus Targets,
 confirm that both jobs are UP, then query `node_uname_info{job="node"}` in
 Grafana Explore.
 
+If only Grafana returns `502` after a cold start, check `docker compose ps grafana`
+and `docker compose logs --tail=80 grafana`. The healthcheck allows five minutes
+for startup on the Pi 2B. Once Grafana listens, `curl -fsS http://127.0.0.1:3000/api/health`
+should report `"database": "ok"`. If several services are down, check Docker and
+`/mnt/nvme` first. See [Incidents & Troubleshooting](#incidents--troubleshooting).
+
 Basic Prometheus alert rules are included for unreachable Node Exporter, high memory usage, swap usage, low disk space, and sustained load.
 
 The GitHub Actions badge update workflow runs through the private homelab network using Tailscale, internal DNS resolution, and Caddy HTTPS validation.
 
-See [`GitHub Actions Metrics Pipeline`](.github/docs/github-actions-pipeline.md) for the complete architecture and security model.
+See [`GitHub Actions Metrics Pipeline`](docs/github-actions-pipeline.md) for the complete architecture and security model.
 
 ---
 
@@ -355,17 +367,17 @@ See [`GitHub Actions Metrics Pipeline`](.github/docs/github-actions-pipeline.md)
 
 **Restricted networks (e.g. university Wi-Fi):** Exit node is enabled, routing all traffic through the Pi. DNS filtering stays active.
 
-No router port forwarding is required or expected. Remote access is handled
-through Tailscale, Caddy listens on the Tailscale address, and container backend
-ports are bound to loopback by default when deployed with Ansible.
+No router port forwarding is required. Caddy listens on the Tailscale address
+and its HTTP backends use loopback by default. If Tailscale is unreachable, use
+SSH over the LAN when available and run `tailscale status` on the Pi. A
+`Logged out` state requires reauthentication even when Docker is healthy.
 
 ---
 
 ## Design Rationale
 
-No port forwarding and no public-facing services. The overlay VPN handles remote
-access, Caddy is the only HTTPS entry point, and application backends remain on
-loopback. Docker provides service isolation and portability, while Portainer is
+The overlay VPN handles remote access. Caddy is the HTTPS entry point for the
+web services and their backends use loopback. Docker provides service isolation and portability, while Portainer is
 treated as a privileged administration component because it can access the
 Docker socket. Prometheus + Grafana provide system visibility, optional log2ram
 can reduce SD card wear, and the hardware watchdog provides automatic recovery from hangs.
