@@ -2,6 +2,13 @@
 group_vars/all.yml
 *.retry
 
+# Local recovery copies and Git worktrees
+/tmp/
+/_worktrees/
+
+# Local roadmap
+/roadmap.pdf
+
 # Caddy runtime
 caddy/data/
 caddy/config/
