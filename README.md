@@ -245,6 +245,8 @@ The playbook also installs the thermal monitor.
 
 After the first Tailscale run, approve the advertised subnet route and exit node in the Tailscale admin console if required by your tailnet policy.
 
+For unattended access to the Pi, open [Machines](https://login.tailscale.com/admin/machines), find `homelab`, and choose **Disable key expiry** from its menu. If the Pi still shows `Logged out`, reauthenticate it once over the local network.
+
 ### Manual deployment
 
 If Docker is already set up, bring up the stack directly:
