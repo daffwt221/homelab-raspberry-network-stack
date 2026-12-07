@@ -38,7 +38,7 @@ the host reboot budget still persists across boots.
 While a critical container is `starting`, its HTTP probe is deferred, and
 that observation alone neither counts as a failure nor advances the healthy
 interval. Other services and infrastructure are still checked. Grafana's
-Docker startup period is four minutes to accommodate plugin loading on the Pi 2.
+Docker startup period is five minutes to accommodate plugin loading on the Pi 2.
 
 DNS and storage each have a budget of **one host reboot request per episode**.
 They must reach the threshold on consecutive checks of their own category, and
