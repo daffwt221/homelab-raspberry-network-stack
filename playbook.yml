@@ -73,6 +73,7 @@
                 - samba
                 - smartmontools
                 - dnsutils
+                - git
             state: present
             update_cache: true
 
