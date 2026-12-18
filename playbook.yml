@@ -23,6 +23,10 @@
         ansible.builtin.import_tasks: ops/photo-backup/storage.yml
         tags: [photo-backup]
 
+      - name: Configure zram and NVMe swap
+        ansible.builtin.import_tasks: ops/swap/tasks.yml
+        tags: [swap]
+
       - name: Check Tailscale state
         stat:
             path: /var/lib/tailscale/tailscaled.state
