@@ -19,13 +19,13 @@
       photo_backup_upload_path_effective: "{{ photo_backup_upload_dir | default('/mnt/nvme/photos/inbox/poco-x7-pro') }}"
 
   pre_tasks:
+      - name: Configure RAM-only swap
+        ansible.builtin.import_tasks: ops/swap/tasks.yml
+        tags: [swap]
+
       - name: Prepare persistent NVMe storage before starting services
         ansible.builtin.import_tasks: ops/photo-backup/storage.yml
         tags: [photo-backup]
-
-      - name: Configure zram and NVMe swap
-        ansible.builtin.import_tasks: ops/swap/tasks.yml
-        tags: [swap]
 
       - name: Check Tailscale state
         stat:

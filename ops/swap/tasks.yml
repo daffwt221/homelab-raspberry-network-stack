@@ -1,25 +1,3 @@
-- name: Read the persistent NVMe mount
-  ansible.builtin.command: findmnt --fstab --noheadings --raw --output SOURCE,FSTYPE --mountpoint /mnt/nvme
-  register: swap_nvme_fstab
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Read the active NVMe mount
-  ansible.builtin.command: findmnt --noheadings --raw --output UUID,FSTYPE --mountpoint /mnt/nvme
-  register: swap_nvme_mount
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-- name: Require the expected NVMe filesystem now and at boot
-  ansible.builtin.assert:
-    that:
-      - nvme_uuid | default('') | length > 0
-      - swap_nvme_fstab.stdout | trim | lower == 'uuid=' ~ (nvme_uuid | lower) ~ ' ext4'
-      - swap_nvme_mount.stdout | trim | lower == (nvme_uuid | lower) ~ ' ext4'
-    fail_msg: Mount the configured ext4 NVMe at /mnt/nvme and persist its UUID in /etc/fstab before managing swap.
-
 - name: Create the rpi-swap drop-in directory
   ansible.builtin.file:
     path: /etc/rpi/swap.conf.d
@@ -38,6 +16,9 @@
       [Main]
       Mechanism=zram
 
+      [Zram]
+      FixedSizeMiB=512
+
 - name: Ensure Raspberry Pi swap support is installed
   ansible.builtin.apt:
     name: rpi-swap
@@ -52,60 +33,9 @@
     sysctl_set: true
     reload: false
 
-- name: Create and initialize the NVMe swapfile if absent
-  ansible.builtin.shell: |
-    set -eu
-    # Check the working directory itself before allocating a relative path.
-    mounted_uuid=$(findmnt --noheadings --raw --types ext4 --output UUID --target .)
-    test "$mounted_uuid" = "$NVME_UUID"
-    temporary_swapfile=$(mktemp .swapfile.XXXXXX)
-    trap 'rm -f -- "$temporary_swapfile"' EXIT
-    fallocate -l 512M -- "$temporary_swapfile"
-    mkswap -- "$temporary_swapfile"
-    # Publish only after initialization, without overwriting an existing file.
-    ln -T -- "$temporary_swapfile" swapfile
-  args:
-    chdir: /mnt/nvme
-    creates: /mnt/nvme/swapfile
-  environment:
-    NVME_UUID: "{{ nvme_uuid | lower }}"
-
-- name: Inspect the NVMe swapfile
-  ansible.builtin.stat:
-    path: /mnt/nvme/swapfile
-    get_checksum: false
-    get_mime: false
-  register: nvme_swapfile
-
-- name: Validate the swapfile before adding it to fstab
-  when: nvme_swapfile.stat.exists or not ansible_check_mode
-  block:
-    - name: Require a root-owned regular file with mode 0600
-      ansible.builtin.assert:
-        that:
-          - nvme_swapfile.stat.exists
-          - nvme_swapfile.stat.isreg
-          - nvme_swapfile.stat.uid == 0
-          - nvme_swapfile.stat.mode == '0600'
-        fail_msg: /mnt/nvme/swapfile must be a regular file owned by root with mode 0600.
-
-    - name: Confirm the swapfile resides on the NVMe filesystem
-      ansible.builtin.command: findmnt --noheadings --raw --types ext4 --output UUID --target /mnt/nvme/swapfile
-      register: nvme_swapfile_mount
-      changed_when: false
-      check_mode: false
-      failed_when: nvme_swapfile_mount.stdout | trim | lower != nvme_uuid | lower
-
-    - name: Confirm an existing swap signature without reinitializing the file
-      ansible.builtin.command: blkid -p -s TYPE -o value /mnt/nvme/swapfile
-      register: nvme_swapfile_type
-      changed_when: false
-      check_mode: false
-      failed_when: nvme_swapfile_type.stdout | trim != 'swap'
-
-- name: Persist the optional NVMe swapfile with lower priority than zram
+- name: Retire the old NVMe swap entry on the next boot
   ansible.builtin.lineinfile:
     path: /etc/fstab
-    regexp: '^\s*/mnt/nvme/swapfile\s+'
-    line: /mnt/nvme/swapfile none swap sw,pri=10,nofail 0 0
+    regexp: '^\s*/mnt/nvme/swapfile\s+\S+\s+swap(?:\s|$)'
+    state: absent
     backup: true
