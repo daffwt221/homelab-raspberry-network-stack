@@ -1,0 +1,41 @@
+- name: Create the rpi-swap drop-in directory
+  ansible.builtin.file:
+    path: /etc/rpi/swap.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Configure zram without disk writeback
+  ansible.builtin.copy:
+    dest: /etc/rpi/swap.conf.d/90-zram-only.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      [Main]
+      Mechanism=zram
+
+      [Zram]
+      FixedSizeMiB=512
+
+- name: Ensure Raspberry Pi swap support is installed
+  ansible.builtin.apt:
+    name: rpi-swap
+    state: present
+    policy_rc_d: 101
+
+- name: Apply and persist swappiness
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: '10'
+    sysctl_file: /etc/sysctl.d/90-swappiness.conf
+    sysctl_set: true
+    reload: false
+
+- name: Retire the old NVMe swap entry on the next boot
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^\s*/mnt/nvme/swapfile\s+\S+\s+swap(?:\s|$)'
+    state: absent
+    backup: true
