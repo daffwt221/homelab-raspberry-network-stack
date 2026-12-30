@@ -34,6 +34,7 @@ jobs:
             prometheus/prometheus.yml \
             prometheus/alerts.yml \
             playbook.yml \
+            ops/swap/tasks.yml \
             ops/photo-backup/tasks.yml \
             ops/photo-backup/deploy.yml \
             ops/photo-backup/storage.yml \

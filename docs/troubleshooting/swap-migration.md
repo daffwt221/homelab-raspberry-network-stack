@@ -16,6 +16,9 @@ Root cause: memory pressure → swap thrashing on SD card → I/O saturation →
 
 ## Fix
 
+These steps describe the March 2026 migration. See the [December follow-up](#follow-up-2026-12-20)
+for the current Raspberry Pi OS setup.
+
 Migrated swap from SD card to NVMe-attached storage.
 
 1. Disabled default SD-based swap:
@@ -56,3 +59,24 @@ Swap usage dropped significantly post-migration. System remains stable under nor
 - 1GB of RAM is tight when running multiple containers, swap placement matters a lot
 - SD card swap is unusable under sustained memory pressure due to I/O limitations
 - Grafana + Prometheus monitoring was critical for identifying the root cause
+
+## Follow-up (2026-12-20)
+
+The Pi initially used zram with a lower-priority NVMe swapfile. On December 20,
+the USB connection failed and swapoff returned an I/O error. The logs do not
+establish how many pages were on the NVMe at the time.
+
+The [swap tasks](../../ops/swap/tasks.yml) configure 512 MiB of logical zram
+capacity with disk writeback disabled and set `vm.swappiness=10`. They remove
+the old NVMe swap entry from `/etc/fstab` and leave the file on disk.
+The change takes effect on the next planned reboot. Docker still needs the
+[NVMe volume](nvme-usb-power-instability.md).
+
+After reboot, verify that only `/dev/zram0` is active, its size is 512 MiB,
+its backing device is `none`, and swappiness is 10.
+
+```bash
+swapon --show
+cat /sys/block/zram0/backing_dev
+sysctl vm.swappiness
+```
